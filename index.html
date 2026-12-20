@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TruckNav Pro" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>TruckNav Pro — Navigation GPS Poids Lourds</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    :root {
+      --safe-top: env(safe-area-inset-top, 12px);
+      --safe-bottom: env(safe-area-inset-bottom, 12px);
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #e9eef2;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
+      z-index: 1;
+      background: #e9eef2;
+    }
+    .leaflet-container img,
+    .leaflet-tile-pane img,
+    .leaflet-marker-pane img {
+      max-width: none !important;
+      max-height: none !important;
+      width: 256px;
+      height: 256px;
+    }
+
+    .waze-tiles .leaflet-tile-pane {
+      filter: saturate(1.22) contrast(1.03) brightness(1.03) hue-rotate(-6deg);
+    }
+    .night-tiles .leaflet-tile-pane {
+      filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%);
+    }
+
+    .waze-truck-puck {
+      width: 46px;
+      height: 46px;
+      border-radius: 9999px;
+      background: #ffffff;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 3px solid #0099ff;
+    }
+    .waze-truck-arrow {
+      width: 0;
+      height: 0;
+      border-left: 10px solid transparent;
+      border-right: 10px solid transparent;
+      border-bottom: 20px solid #0099ff;
+      transform: translateY(-2px);
+    }
+
+    .waze-pin {
+      min-width: 46px;
+      height: 46px;
+      padding: 0 6px;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 3.5px solid #f97316;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 17px;
+      line-height: 1;
+      animation: popPin 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    .waze-pin.danger-pin {
+      border-color: #dc2626;
+      background: #fef2f2;
+    }
+    .waze-pin.delivery-pin {
+      border-color: #0284c7;
+      background: #f0f9ff;
+    }
+    .waze-pin-tag {
+      font-size: 9px;
+      font-weight: 900;
+      color: #0f172a;
+      margin-top: 1px;
+      white-space: nowrap;
+    }
+    .waze-pin.danger-pin .waze-pin-tag { color: #dc2626; }
+    .waze-pin.delivery-pin .waze-pin-tag { color: #0284c7; }
+
+    /* Viseur central pour placement ultra-précis */
+    .crosshair-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #dc2626;
+      border: 3px solid #ffffff;
+      box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.35);
+    }
+
+    @keyframes popPin {
+      0% { transform: scale(0.35); }
+      100% { transform: scale(1); }
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body>
+
+  <!-- ÉCRAN 1 : CARTE & GUIDAGE WAZE -->
+  <div id="view-map" class="relative w-full h-[100dvh] overflow-hidden">
+    <div id="map" class="waze-tiles"></div>
+
+    <!-- Viseur central quand on place un point en déplaçant la carte -->
+    <div id="center-pin-overlay" class="hidden pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
+      <div class="flex flex-col items-center -translate-y-4">
+        <div id="center-pin-badge" class="bg-slate-900 text-white text-xs font-black px-3 py-1 rounded-full shadow-lg mb-1.5 border border-white">
+          Pont 3.80m
+        </div>
+        <div class="crosshair-dot"></div>
+      </div>
+    </div>
+
+    <!-- Barre de validation du placement central -->
+    <div id="center-pin-actions" class="hidden fixed left-3 right-3 z-40 max-w-lg mx-auto flex gap-2" style="bottom: calc(var(--safe-bottom) + 76px);">
+      <button onclick="cancelPinPlacement()" class="flex-1 py-3.5 rounded-2xl bg-white text-slate-900 font-black text-sm shadow-xl border border-slate-200 active:scale-95">
+        Annuler
+      </button>
+      <button onclick="confirmCenterPinPlacement()" class="flex-[2] py-3.5 rounded-2xl bg-emerald-600 text-white font-black text-sm shadow-xl active:scale-95">
+        ✓ Valider ici
+      </button>
+    </div>
+
+    <!-- Bandeau Supérieur : Mode Recherche -->
+    <div id="top-search-bar" class="absolute top-0 left-0 right-0 z-20 px-3" style="padding-top: calc(var(--safe-top) + 6px);">
+      <div class="max-w-lg mx-auto space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <button onclick="switchTab('vehicle')" class="flex items-center gap-2 bg-slate-900/95 text-white px-3.5 py-2 rounded-full shadow-lg border border-slate-700 active:scale-95 transition">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+            <span id="hud-vehicle-badge" class="text-xs font-bold tracking-tight">Porteur 19T • 3.65m • 19.0T</span>
+            <span class="text-[11px] text-sky-400 font-semibold">Modifier ›</span>
+          </button>
+
+          <div class="flex items-center gap-1.5">
+            <button onclick="toggleMapTheme()" id="btn-theme" class="bg-white/95 text-slate-800 text-xs font-bold px-3 py-2 rounded-full shadow-md border border-slate-200 active:scale-95">
+              ☀️ Jour
+            </button>
+            <button onclick="locateUser(true)" class="bg-white/95 text-sky-600 p-2 rounded-full shadow-md border border-slate-200 active:scale-95" title="Ma position GPS">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-xl border border-slate-200/80 p-2 flex items-center gap-2">
+          <div class="w-9 h-9 rounded-xl bg-sky-500 text-white flex items-center justify-center shrink-0 font-bold">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M20 20l-3.5-3.5"></path>
+            </svg>
+          </div>
+          <input id="dest-input" type="text" placeholder="Destination ou quai (ex: Cognac, Bordeaux...)"
+            class="w-full text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none bg-transparent"
+            onkeydown="if(event.key==='Enter') searchRoute()" />
+          <button onclick="searchRoute()" class="bg-sky-500 hover:bg-sky-600 text-white text-xs font-extrabold px-3.5 py-2.5 rounded-xl shrink-0 active:scale-95">
+            Aller
+          </button>
+        </div>
+
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          <button onclick="quickDest('Cognac, France')" class="bg-white/95 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-full shadow border border-slate-200 shrink-0 active:scale-95">🏭 Cognac</button>
+          <button onclick="quickDest('Bordeaux, France')" class="bg-white/95 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-full shadow border border-slate-200 shrink-0 active:scale-95">🚛 Bordeaux</button>
+          <button onclick="quickDest('Saintes, France')" class="bg-white/95 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-full shadow border border-slate-200 shrink-0 active:scale-95">📦 Saintes</button>
+          <button onclick="quickDest('Poitiers, France')" class="bg-white/95 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-full shadow border border-slate-200 shrink-0 active:scale-95">🛣️ Poitiers</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bandeau Supérieur : Guidage Actif -->
+    <div id="top-nav-banner" class="hidden absolute top-0 left-0 right-0 z-30 px-3" style="padding-top: calc(var(--safe-top) + 6px);">
+      <div class="max-w-lg mx-auto bg-emerald-600 text-white rounded-3xl shadow-2xl p-4 border border-emerald-400/40">
+        <div class="flex items-center gap-4">
+          <div class="w-14 h-14 rounded-2xl bg-emerald-700/80 flex items-center justify-center shrink-0">
+            <svg id="nav-arrow-icon" class="w-9 h-9 text-white" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path>
+            </svg>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div id="nav-dist-next" class="text-2xl font-black tracking-tight leading-none">850 m</div>
+            <div id="nav-street-next" class="text-sm font-bold text-emerald-100 truncate mt-1">Continuez sur l'itinéraire</div>
+          </div>
+          <button onclick="stopNavigation()" class="bg-red-500 hover:bg-red-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl shadow active:scale-95">
+            Arrêter
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Alerte Contrainte Gabarit / Tonnage -->
+    <div id="route-alert-box" class="hidden absolute left-3 right-3 z-20 max-w-lg mx-auto" style="top: 148px;">
+      <div class="bg-red-600 text-white rounded-2xl p-3.5 shadow-2xl border-2 border-white flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div id="route-alert-badge" class="w-12 h-12 rounded-full bg-white text-red-600 font-black text-xs flex flex-col items-center justify-center border-4 border-red-500 shrink-0">
+            <span>3.80m</span>
+          </div>
+          <div>
+            <div id="route-alert-title" class="text-xs font-black uppercase tracking-wider">Restriction sur votre route !</div>
+            <div id="route-alert-text" class="text-xs text-red-100 font-medium">Dépassement de gabarit détecté</div>
+          </div>
+        </div>
+        <button onclick="recalculateDetour()" class="bg-white text-red-600 text-xs font-black px-3 py-2 rounded-xl shrink-0 shadow active:scale-95">
+          Contourner
+        </button>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast-msg" class="hidden fixed left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-xl border border-slate-700 text-center max-w-[90vw]" style="top: 112px;"></div>
+
+    <!-- Compteur Vitesse + Limite PL -->
+    <div class="absolute left-3 z-20 flex items-end gap-2" style="bottom: 165px;">
+      <div id="speed-box" class="w-16 h-16 rounded-full bg-slate-900/95 text-white border-4 border-white shadow-xl flex flex-col items-center justify-center transition-colors">
+        <span id="speed-val" class="text-xl font-black leading-none">0</span>
+        <span class="text-[9px] font-bold text-slate-400 uppercase mt-0.5">km/h</span>
+      </div>
+      <div class="flex flex-col items-center">
+        <div id="speed-limit-sign" class="w-12 h-12 rounded-full bg-white text-slate-900 border-[4.5px] border-red-600 shadow-lg flex items-center justify-center font-black text-base">
+          80
+        </div>
+        <span id="speed-limit-sub" class="mt-1 bg-slate-900/90 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-md shadow">
+          PL 19T
+        </span>
+      </div>
+    </div>
+
+    <!-- Bouton Signalement / Quai -->
+    <button onclick="openReportModal()" class="absolute right-3 z-20 w-16 h-16 rounded-full bg-gradient-to-b from-orange-400 to-orange-600 text-white border-4 border-white shadow-2xl flex flex-col items-center justify-center active:scale-90 transition" style="bottom: 165px;">
+      <span class="text-2xl leading-none">📍</span>
+      <span class="text-[9px] font-black uppercase tracking-tight mt-0.5">Ajouter</span>
+    </button>
+
+    <!-- Panneau Résumé Trajet -->
+    <div id="route-bottom-sheet" class="hidden absolute left-0 right-0 z-20 px-3" style="bottom: 74px;">
+      <div class="max-w-lg mx-auto bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 flex items-center justify-between gap-3">
+        <div>
+          <div class="flex items-baseline gap-2">
+            <span id="route-duration" class="text-2xl font-black text-slate-900">42 min</span>
+            <span id="route-distance" class="text-sm font-bold text-slate-500">(48 km)</span>
+          </div>
+          <div id="route-eta" class="text-xs font-bold text-emerald-600 mt-0.5">Itinéraire PL validé</div>
+        </div>
+        <button id="btn-start-nav" onclick="startNavigation()" class="bg-sky-500 hover:bg-sky-600 text-white font-black text-sm px-6 py-3.5 rounded-2xl shadow-lg shadow-sky-500/30 active:scale-95 transition">
+          Démarrer
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ÉCRAN 2 : GABARIT PL -->
+  <div id="view-vehicle" class="hidden w-full h-[100dvh] bg-slate-950 text-white overflow-y-auto pb-28 px-4" style="padding-top: calc(var(--safe-top) + 12px);">
+    <div class="max-w-lg mx-auto space-y-5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="text-xl font-black tracking-tight">Gabarit Poids Lourd</h1>
+          <p class="text-xs text-slate-400">Compare vos contraintes (ponts & tonnage) en direct</p>
+        </div>
+        <button onclick="switchTab('map')" class="bg-sky-500 text-white text-xs font-black px-4 py-2 rounded-xl shadow">
+          Valider ✓
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="selectCategory('porteur')" id="cat-porteur" class="p-3.5 rounded-2xl border-2 border-sky-500 bg-sky-500/15 text-left transition">
+          <div class="text-xl mb-1">🚚</div>
+          <div class="text-sm font-black">Porteur</div>
+          <div class="text-[11px] text-slate-300">7,5T à 32T configurable</div>
+        </button>
+        <button onclick="selectCategory('semi')" id="cat-semi" class="p-3.5 rounded-2xl border-2 border-slate-800 bg-slate-900 text-left transition">
+          <div class="text-xl mb-1">🚛</div>
+          <div class="text-sm font-black">Semi-remorque</div>
+          <div class="text-[11px] text-slate-400">40T / 44T articulé</div>
+        </button>
+        <button onclick="selectCategory('adr')" id="cat-adr" class="p-3.5 rounded-2xl border-2 border-slate-800 bg-slate-900 text-left transition">
+          <div class="text-xl mb-1">☣️</div>
+          <div class="text-sm font-black">Citerne / ADR</div>
+          <div class="text-[11px] text-slate-400">Matières dangereuses</div>
+        </button>
+        <button onclick="selectCategory('convoi')" id="cat-convoi" class="p-3.5 rounded-2xl border-2 border-slate-800 bg-slate-900 text-left transition">
+          <div class="text-xl mb-1">⚠️</div>
+          <div class="text-sm font-black">Convoi / Hors gabarit</div>
+          <div class="text-[11px] text-slate-400">Dimensions spéciales</div>
+        </button>
+      </div>
+
+      <div id="porteur-subtypes" class="bg-slate-900 rounded-2xl p-3.5 border border-slate-800 space-y-2.5">
+        <div class="text-xs font-extrabold uppercase tracking-wider text-sky-400">Type de Porteur (pré-réglage rapide)</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="applyPorteurPreset('Porteur 7.5T', 3.20, 7.5, 7.5, 2.45, 2)" class="bg-slate-800 hover:bg-slate-700 p-2.5 rounded-xl text-left border border-slate-700 active:scale-95">
+            <div class="text-xs font-black text-white">Porteur 7,5T Ville</div>
+            <div class="text-[11px] text-slate-400">H: 3.20m • L: 7.5m • 2 ess.</div>
+          </button>
+          <button onclick="applyPorteurPreset('Porteur 12T', 3.45, 12.0, 8.8, 2.55, 2)" class="bg-slate-800 hover:bg-slate-700 p-2.5 rounded-xl text-left border border-slate-700 active:scale-95">
+            <div class="text-xs font-black text-white">Porteur 12T Distrib</div>
+            <div class="text-[11px] text-slate-400">H: 3.45m • L: 8.8m • 2 ess.</div>
+          </button>
+          <button onclick="applyPorteurPreset('Porteur 19T', 3.65, 19.0, 10.2, 2.55, 2)" class="bg-slate-800 hover:bg-slate-700 p-2.5 rounded-xl text-left border border-slate-700 active:scale-95">
+            <div class="text-xs font-black text-white">Porteur 19T Standard</div>
+            <div class="text-[11px] text-slate-400">H: 3.65m • L: 10.2m • 2 ess.</div>
+          </button>
+          <button onclick="applyPorteurPreset('Porteur 26T/32T', 3.85, 26.0, 11.5, 2.55, 3)" class="bg-slate-800 hover:bg-slate-700 p-2.5 rounded-xl text-left border border-slate-700 active:scale-95">
+            <div class="text-xs font-black text-white">Porteur 26T / 32T</div>
+            <div class="text-[11px] text-slate-400">H: 3.85m • L: 11.5m • 3-4 ess.</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 rounded-2xl p-4 border border-slate-800 space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-bold">Hauteur totale (m)</div>
+          <div class="flex items-center gap-2">
+            <button onclick="adjustDim('height', -0.05)" class="w-10 h-10 rounded-xl bg-slate-800 font-black text-lg">-</button>
+            <input id="input-height" type="number" step="0.05" min="2.0" max="5.0" onchange="manualDim()" class="w-20 text-center bg-slate-950 border border-slate-700 rounded-xl py-2 font-black text-sky-400" />
+            <button onclick="adjustDim('height', 0.05)" class="w-10 h-10 rounded-xl bg-slate-800 font-black text-lg">+</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-bold">Poids total PTAC/PTRA (T)</div>
+          <div class="flex items-center gap-2">
+            <button onclick="adjustDim('weight', -0.5)" class="w-10 h-10 rounded-xl bg-slate-800 font-black text-lg">-</button>
+            <input id="input-weight" type="number" step="0.5" min="3.5" max="60" onchange="manualDim()" class="w-20 text-center bg-slate-950 border border-slate-700 rounded-xl py-2 font-black text-amber-400" />
+            <button onclick="adjustDim('weight', 0.5)" class="w-10 h-10 rounded-xl bg-slate-800 font-black text-lg">+</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+          <div>
+            <label class="text-xs text-slate-400 font-bold block mb-1">Longueur (m)</label>
+            <input id="input-length" type="number" step="0.1" min="5.0" max="25.0" onchange="manualDim()" class="w-full text-center bg-slate-950 border border-slate-700 rounded-xl py-2 font-black text-white" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400 font-bold block mb-1">Largeur (m)</label>
+            <input id="input-width" type="number" step="0.05" min="2.0" max="3.5" onchange="manualDim()" class="w-full text-center bg-slate-950 border border-slate-700 rounded-xl py-2 font-black text-white" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ÉCRAN 3 : CARNET DE LIVRAISONS & CONTRAINTES SAUVEGARDÉES -->
+  <div id="view-places" class="hidden w-full h-[100dvh] bg-slate-950 text-white overflow-y-auto pb-28 px-4" style="padding-top: calc(var(--safe-top) + 12px);">
+    <div class="max-w-lg mx-auto space-y-5">
+      <div>
+        <h1 class="text-xl font-black tracking-tight">Mes Points de Livraison & Contraintes</h1>
+        <p class="text-xs text-slate-400">Enregistrés sur votre iPhone • Toucher « Y aller » lance le guidage</p>
+      </div>
+
+      <!-- Mes points de livraison enregistrés -->
+      <div class="space-y-2">
+        <div class="text-xs font-extrabold uppercase tracking-wider text-sky-400">Quais & Portails enregistrés</div>
+        <div id="saved-deliveries-list" class="space-y-2"></div>
+      </div>
+
+      <!-- Mes ponts / tonnages enregistrés -->
+      <div class="space-y-2">
+        <div class="text-xs font-extrabold uppercase tracking-wider text-red-400">Ponts bas & Restrictions tonnage</div>
+        <div id="saved-hazards-list" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE AJOUTER (CONTRAINTE OU POINT DE LIVRAISON) -->
+  <div id="report-modal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end justify-center p-3">
+    <div class="bg-white text-slate-900 w-full max-w-lg rounded-3xl p-5 shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-black">Ajouter sur la carte</h2>
+          <p class="text-[11px] font-semibold text-slate-500">Choisissez le type, la valeur exacte, puis placez-le librement</p>
+        </div>
+        <button onclick="closeReportModal()" class="w-9 h-9 rounded-full bg-slate-100 font-black text-slate-600">✕</button>
+      </div>
+
+      <!-- Mode de placement -->
+      <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1.5 rounded-2xl">
+        <button id="mode-drag" onclick="setPlacementMode('drag')" class="py-2 px-2 rounded-xl bg-white text-slate-900 font-black text-[11px] shadow">
+          🎯 Viseur carte
+        </button>
+        <button id="mode-tap" onclick="setPlacementMode('tap')" class="py-2 px-2 rounded-xl text-slate-600 font-bold text-[11px]">
+          👆 1 clic carte
+        </button>
+        <button id="mode-now" onclick="setPlacementMode('now')" class="py-2 px-2 rounded-xl text-slate-600 font-bold text-[11px]">
+          📍 Ma position
+        </button>
+      </div>
+
+      <!-- Choix principal -->
+      <div id="report-main-grid" class="grid grid-cols-2 gap-2.5">
+        <button onclick="openCustomForm('bridge')" class="bg-red-50 border border-red-200 p-3.5 rounded-2xl flex items-center gap-3 active:scale-95 text-left">
+          <span class="text-2xl">🌉</span>
+          <div>
+            <div class="text-xs font-black text-red-700">Hauteur de pont</div>
+            <div class="text-[10px] text-red-600">Ex: 3.55m, 3.80m, 4.10m</div>
+          </div>
+        </button>
+        <button onclick="openCustomForm('tonnage')" class="bg-amber-50 border border-amber-200 p-3.5 rounded-2xl flex items-center gap-3 active:scale-95 text-left">
+          <span class="text-2xl">⚖️</span>
+          <div>
+            <div class="text-xs font-black text-amber-800">Restriction poids</div>
+            <div class="text-[10px] text-amber-700">Ex: 7.5T, 12T, 19T</div>
+          </div>
+        </button>
+        <button onclick="openCustomForm('delivery')" class="bg-sky-50 border border-sky-200 p-3.5 rounded-2xl flex items-center gap-3 active:scale-95 text-left">
+          <span class="text-2xl">📦</span>
+          <div>
+            <div class="text-xs font-black text-sky-800">Lieu de livraison</div>
+            <div class="text-[10px] text-sky-700">Quai, portail, client</div>
+          </div>
+        </button>
+        <button onclick="openCustomForm('works')" class="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl flex items-center gap-3 active:scale-95 text-left">
+          <span class="text-2xl">🚧</span>
+          <div>
+            <div class="text-xs font-black text-orange-800">Travaux / Route</div>
+            <div class="text-[10px] text-orange-700">Fermeture ou déviation</div>
+          </div>
+        </button>
+      </div>
+
+      <!-- Formulaire personnalisé (hauteur exacte, tonnage exact, nom de livraison) -->
+      <div id="custom-form" class="hidden space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+        <div id="custom-form-title" class="text-sm font-black text-slate-900">Configurer le point</div>
+
+        <div id="field-value-wrap">
+          <label id="field-value-label" class="text-xs font-bold text-slate-600 block mb-1">Hauteur (m)</label>
+          <input id="custom-value" type="number" step="0.05" value="3.80" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-black text-slate-900 bg-white" />
+        </div>
+
+        <div>
+          <label id="field-note-label" class="text-xs font-bold text-slate-600 block mb-1">Nom / Route / Note (optionnel)</label>
+          <input id="custom-note" type="text" placeholder="Ex: Pont SNCF, Quai B, Entrée PL..." class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white" />
+        </div>
+
+        <div class="flex gap-2 pt-1">
+          <button onclick="backToReportGrid()" class="flex-1 py-3 rounded-xl bg-slate-200 text-slate-700 font-bold text-xs">‹ Retour</button>
+          <button onclick="submitCustomPoint()" class="flex-[2] py-3 rounded-xl bg-sky-600 text-white font-black text-xs shadow">
+            Placer sur la carte →
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BARRE DE NAVIGATION INFÉRIEURE -->
+  <nav class="fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-4" style="padding-bottom: calc(var(--safe-bottom) + 4px); padding-top: 6px;">
+    <div class="max-w-lg mx-auto grid grid-cols-3 gap-2">
+      <button onclick="switchTab('map')" id="tab-map" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-sky-400 font-extrabold">
+        <span class="text-lg leading-none">🧭</span>
+        <span class="text-[11px] mt-1">Carte GPS</span>
+      </button>
+      <button onclick="switchTab('vehicle')" id="tab-vehicle" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400 font-bold">
+        <span class="text-lg leading-none">🚛</span>
+        <span class="text-[11px] mt-1">Gabarit PL</span>
+      </button>
+      <button onclick="switchTab('places')" id="tab-places" class="flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400 font-bold">
+        <span class="text-lg leading-none">📦</span>
+        <span class="text-[11px] mt-1">Mes Quais</span>
+      </button>
+    </div>
+  </nav>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    const defaultTruck = {
+      category: 'porteur',
+      label: 'Porteur 19T',
+      height: 3.65,
+      weight: 19.0,
+      length: 10.2,
+      width: 2.55,
+      axles: 2
+    };
+
+    let truck = JSON.parse(localStorage.getItem('trucknav_profile')) || defaultTruck;
+    let savedPoints = JSON.parse(localStorage.getItem('trucknav_points_v1')) || [];
+    let map, truckMarker, routeLine, isNight = false, navInterval = null, currentCoords = [45.6484, 0.1562];
+    let routePoints = [], simIndex = 0, lastDestCoords = null, activeHazard = null;
+    let markersById = {};
+    let placementMode = 'drag', draftPoint = null, isCenterPlacing = false;
+    let currentSpeedLimit = 80, lastSpeedFetchCoords = null;
+
+    function initMap() {
+      map = L.map('map', { zoomControl: false, attributionControl: false }).setView(currentCoords, 13);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+      const truckIcon = L.divIcon({
+        className: '',
+        html: '<div class="waze-truck-puck"><div class="waze-truck-arrow"></div></div>',
+        iconSize: [46, 46],
+        iconAnchor: [23, 23]
+      });
+      truckMarker = L.marker(currentCoords, { icon: truckIcon, zIndexOffset: 1000 }).addTo(map);
+
+      // Mode "1 clic carte" : pose libre exactement où l'utilisateur touche (sans aimantation forcée)
+      map.on('click', function(e) {
+        if (!draftPoint || isCenterPlacing) return;
+        finalizePoint(e.latlng.lat, e.latlng.lng, draftPoint);
+        draftPoint = null;
+        document.getElementById('toast-msg').classList.add('hidden');
+      });
+
+      [50, 250, 700, 1500].forEach(ms => setTimeout(() => map.invalidateSize(), ms));
+      window.addEventListener('resize', () => map.invalidateSize());
+
+      if (navigator.geolocation) {
+        navigator.geolocation.watchPosition(onGpsUpdate, () => {}, {
+          enableHighAccuracy: true,
+          maximumAge: 2000,
+          timeout: 10000
+        });
+      }
+
+      restoreSavedPoints();
+      renderSavedLists();
+      locateUser(true);
+      syncVehicleUI();
+    }
+
+    function onGpsUpdate(pos) {
+      currentCoords = [pos.coords.latitude, pos.coords.longitude];
+      if (!navInterval) truckMarker.setLatLng(currentCoords);
+      const kmh = pos.coords.speed != null && pos.coords.speed >= 0 ? Math.round(pos.coords.speed * 3.6) : 0;
+      updateSpeedDisplay(kmh);
+      if (!lastSpeedFetchCoords || Math.hypot(currentCoords[0] - lastSpeedFetchCoords[0], currentCoords[1] - lastSpeedFetchCoords[1]) > 0.0015) {
+        fetchRealSpeedLimit(currentCoords[0], currentCoords[1]);
+      }
+    }
+
+    function updateSpeedDisplay(kmh) {
+      document.getElementById('speed-val').textContent = kmh;
+      const box = document.getElementById('speed-box');
+      if (kmh > currentSpeedLimit + 2) {
+        box.classList.remove('bg-slate-900/95', 'border-white');
+        box.classList.add('bg-red-600', 'border-amber-300');
+      } else {
+        box.classList.remove('bg-red-600', 'border-amber-300');
+        box.classList.add('bg-slate-900/95', 'border-white');
+      }
+    }
+
+    function computeFrenchTruckLimit(roadMaxSpeed, highwayType) {
+      const isOver12T = truck.weight > 12.0;
+      const isADR = truck.category === 'adr';
+      const isConvoi = truck.category === 'convoi';
+      let truckCap = 90;
+      if (highwayType === 'motorway') truckCap = isADR ? 80 : (isOver12T ? 90 : 110);
+      else if (highwayType === 'trunk') truckCap = isADR ? 70 : (isOver12T ? 80 : 100);
+      else if (['primary', 'secondary', 'tertiary', 'unclassified', 'residential'].includes(highwayType)) truckCap = isADR ? 60 : 80;
+      if (isConvoi) truckCap = Math.min(truckCap, 70);
+      return (roadMaxSpeed && !isNaN(roadMaxSpeed)) ? Math.min(roadMaxSpeed, truckCap) : truckCap;
+    }
+
+    async function fetchRealSpeedLimit(lat, lng) {
+      lastSpeedFetchCoords = [lat, lng];
+      try {
+        const res = await fetch('https://overpass-api.de/api/interpreter', {
+          method: 'POST',
+          body: `[out:json][timeout:5];way(around:35,${lat},${lng})["highway"];out tags 1;`
+        });
+        const data = await res.json();
+        if (data.elements && data.elements.length > 0) {
+          const tags = data.elements[0].tags || {};
+          const rawMax = tags.maxspeed ? parseInt(tags.maxspeed, 10) : null;
+          const hw = tags.highway || 'primary';
+          currentSpeedLimit = computeFrenchTruckLimit(rawMax, hw);
+          document.getElementById('speed-limit-sign').textContent = currentSpeedLimit;
+          document.getElementById('speed-limit-sub').textContent = `${truck.weight}T • ${hw === 'motorway' ? 'Autoroute' : (currentSpeedLimit <= 50 ? 'Agglo' : 'Route')}`;
+        }
+      } catch (e) {
+        currentSpeedLimit = computeFrenchTruckLimit(null, 'primary');
+        document.getElementById('speed-limit-sign').textContent = currentSpeedLimit;
+      }
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast-msg');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 3400);
+    }
+
+    function locateUser(centerMap = false) {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(pos => {
+        currentCoords = [pos.coords.latitude, pos.coords.longitude];
+        truckMarker.setLatLng(currentCoords);
+        if (centerMap) map.setView(currentCoords, 15);
+        fetchRealSpeedLimit(currentCoords[0], currentCoords[1]);
+      }, () => {}, { enableHighAccuracy: true });
+    }
+
+    function toggleMapTheme() {
+      isNight = !isNight;
+      const mapEl = document.getElementById('map');
+      mapEl.classList.toggle('night-tiles', isNight);
+      mapEl.classList.toggle('waze-tiles', !isNight);
+      document.getElementById('btn-theme').textContent = isNight ? '🌙 Nuit' : '☀️ Jour';
+    }
+
+    function switchTab(tab) {
+      ['map', 'vehicle', 'places'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById('tab-' + t);
+        btn.classList.toggle('text-sky-400', t === tab);
+        btn.classList.toggle('text-slate-400', t !== tab);
+      });
+      if (tab === 'places') renderSavedLists();
+      if (tab === 'map') setTimeout(() => map.invalidateSize(), 100);
+    }
+
+    function selectCategory(cat) {
+      if (cat === 'semi') truck = { category: 'semi', label: 'Semi 44T', height: 4.00, weight: 44.0, length: 16.5, width: 2.55, axles: 5 };
+      else if (cat === 'adr') truck = { category: 'adr', label: 'Citerne ADR', height: 3.75, weight: 40.0, length: 15.5, width: 2.55, axles: 5 };
+      else if (cat === 'convoi') truck = { category: 'convoi', label: 'Convoi Exc.', height: 4.35, weight: 48.0, length: 20.0, width: 3.00, axles: 6 };
+      else truck = { category: 'porteur', label: 'Porteur 19T', height: 3.65, weight: 19.0, length: 10.2, width: 2.55, axles: 2 };
+      saveTruck();
+      syncVehicleUI();
+    }
+
+    function applyPorteurPreset(label, h, w, l, wid, ax) {
+      truck = { category: 'porteur', label, height: h, weight: w, length: l, width: wid, axles: ax };
+      saveTruck();
+      syncVehicleUI();
+    }
+
+    function adjustDim(field, delta) {
+      truck[field] = Math.round((parseFloat(truck[field]) + delta) * 100) / 100;
+      if (truck.category === 'porteur') truck.label = `Porteur ${truck.weight}T`;
+      saveTruck();
+      syncVehicleUI();
+    }
+
+    function manualDim() {
+      truck.height = parseFloat(document.getElementById('input-height').value) || 3.65;
+      truck.weight = parseFloat(document.getElementById('input-weight').value) || 19.0;
+      truck.length = parseFloat(document.getElementById('input-length').value) || 10.2;
+      truck.width = parseFloat(document.getElementById('input-width').value) || 2.55;
+      if (truck.category === 'porteur') truck.label = `Porteur ${truck.weight}T`;
+      saveTruck();
+      syncVehicleUI();
+    }
+
+    function saveTruck() { localStorage.setItem('trucknav_profile', JSON.stringify(truck)); }
+
+    function syncVehicleUI() {
+      ['porteur', 'semi', 'adr', 'convoi'].forEach(c => {
+        const el = document.getElementById('cat-' + c);
+        el.classList.toggle('border-sky-500', truck.category === c);
+        el.classList.toggle('bg-sky-500/15', truck.category === c);
+        el.classList.toggle('border-slate-800', truck.category !== c);
+        el.classList.toggle('bg-slate-900', truck.category !== c);
+      });
+      document.getElementById('porteur-subtypes').classList.toggle('hidden', truck.category !== 'porteur');
+      document.getElementById('input-height').value = truck.height.toFixed(2);
+      document.getElementById('input-weight').value = truck.weight.toFixed(1);
+      document.getElementById('input-length').value = truck.length.toFixed(1);
+      document.getElementById('input-width').value = truck.width.toFixed(2);
+      document.getElementById('hud-vehicle-badge').textContent = `${truck.label} • ${truck.height.toFixed(2)}m • ${truck.weight.toFixed(1)}T`;
+      fetchRealSpeedLimit(currentCoords[0], currentCoords[1]);
+      checkSavedConstraintsAgainstTruck();
+    }
+
+    function quickDest(place) {
+      switchTab('map');
+      document.getElementById('dest-input').value = place;
+      searchRoute();
+    }
+
+    async function searchRoute(viaWaypoint = null, explicitCoords = null, customLabel = null) {
+      const q = customLabel || document.getElementById('dest-input').value.trim();
+      if (!q && !explicitCoords) return;
+
+      try {
+        if (explicitCoords) {
+          lastDestCoords = explicitCoords;
+        } else if (!viaWaypoint) {
+          const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+          const geoData = await geoRes.json();
+          if (!geoData.length) return showToast('Destination introuvable');
+          lastDestCoords = [parseFloat(geoData[0].lat), parseFloat(geoData[0].lon)];
+        }
+
+        const startPos = truckMarker.getLatLng();
+        const coordsParam = viaWaypoint
+          ? `${startPos.lng},${startPos.lat};${viaWaypoint[1]},${viaWaypoint[0]};${lastDestCoords[1]},${lastDestCoords[0]}`
+          : `${startPos.lng},${startPos.lat};${lastDestCoords[1]},${lastDestCoords[0]}`;
+
+        const osrmRes = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson`);
+        const osrmData = await osrmRes.json();
+        if (!osrmData.routes || !osrmData.routes.length) return;
+
+        const r = osrmData.routes[0];
+        routePoints = r.geometry.coordinates.map(c => [c[1], c[0]]);
+        simIndex = 0;
+
+        if (routeLine) map.removeLayer(routeLine);
+        routeLine = L.polyline(routePoints, { color: viaWaypoint ? '#10b981' : '#0ea5e9', weight: 9, opacity: 0.95 }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [75, 75] });
+
+        const mins = Math.round((r.duration / 60) * 1.15);
+        const kms = (r.distance / 1000).toFixed(1);
+        const eta = new Date(Date.now() + mins * 60000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+        document.getElementById('route-duration').textContent = `${mins} min`;
+        document.getElementById('route-distance').textContent = `(${kms} km)`;
+        document.getElementById('route-eta').textContent = `${customLabel ? 'Livraison : ' + customLabel + ' • ' : ''}Arrivée ${eta}`;
+        document.getElementById('route-bottom-sheet').classList.remove('hidden');
+      } catch (e) {
+        showToast('Erreur réseau lors du calcul');
+      }
+    }
+
+    function openReportModal() {
+      backToReportGrid();
+      document.getElementById('report-modal').classList.remove('hidden');
+    }
+    function closeReportModal() { document.getElementById('report-modal').classList.add('hidden'); }
+
+    function setPlacementMode(mode) {
+      placementMode = mode;
+      ['drag', 'tap', 'now'].forEach(m => {
+        const btn = document.getElementById('mode-' + m);
+        btn.className = m === mode
+          ? 'py-2 px-2 rounded-xl bg-white text-slate-900 font-black text-[11px] shadow'
+          : 'py-2 px-2 rounded-xl text-slate-600 font-bold text-[11px]';
+      });
+    }
+
+    function openCustomForm(type) {
+      draftPoint = { type };
+      document.getElementById('report-main-grid').classList.add('hidden');
+      document.getElementById('custom-form').classList.remove('hidden');
+
+      const valWrap = document.getElementById('field-value-wrap');
+      const valInput = document.getElementById('custom-value');
+      const valLabel = document.getElementById('field-value-label');
+      const title = document.getElementById('custom-form-title');
+
+      if (type === 'bridge') {
+        title.textContent = '🌉 Ajouter une hauteur de pont';
+        valWrap.classList.remove('hidden');
+        valLabel.textContent = 'Hauteur max (m)';
+        valInput.step = '0.05';
+        valInput.value = '3.80';
+      } else if (type === 'tonnage') {
+        title.textContent = '⚖️ Ajouter une restriction de tonnage';
+        valWrap.classList.remove('hidden');
+        valLabel.textContent = 'Limite de poids (Tonnes)';
+        valInput.step = '0.5';
+        valInput.value = '12.0';
+      } else if (type === 'delivery') {
+        title.textContent = '📦 Épingler un point de livraison exact';
+        valWrap.classList.add('hidden');
+      } else {
+        title.textContent = '🚧 Signaler des travaux / route coupée';
+        valWrap.classList.add('hidden');
+      }
+    }
+
+    function backToReportGrid() {
+      document.getElementById('report-main-grid').classList.remove('hidden');
+      document.getElementById('custom-form').classList.add('hidden');
+    }
+
+    function submitCustomPoint() {
+      if (!draftPoint) return;
+      const type = draftPoint.type;
+      const note = document.getElementById('custom-note').value.trim();
+      const val = parseFloat(document.getElementById('custom-value').value);
+
+      let icon = '⚠️', tag = '', label = note || 'Point';
+      if (type === 'bridge') {
+        icon = '🌉';
+        tag = `${val.toFixed(2)}m`;
+        label = note ? `${note} (${tag})` : `Pont ${tag}`;
+      } else if (type === 'tonnage') {
+        icon = '⚖️';
+        tag = `${val.toFixed(1)}T`;
+        label = note ? `${note} (Max ${tag})` : `Interdit > ${tag}`;
+      } else if (type === 'delivery') {
+        icon = '📦';
+        tag = 'Quai';
+        label = note || 'Point de livraison';
+      } else {
+        icon = '🚧';
+        tag = 'Travaux';
+        label = note || 'Travaux / Fermeture';
+      }
+
+      draftPoint = { type, value: val, note, icon, tag, label };
+      closeReportModal();
+      switchTab('map');
+
+      if (placementMode === 'now') {
+        const p = truckMarker.getLatLng();
+        finalizePoint(p.lat, p.lng, draftPoint);
+        draftPoint = null;
+      } else if (placementMode === 'tap') {
+        showToast(`Touchez l'endroit exact pour : ${label}`);
+      } else {
+        // Mode "Viseur carte" : l'utilisateur déplace la carte sous le viseur et valide
+        isCenterPlacing = true;
+        document.getElementById('center-pin-badge').textContent = `${icon} ${label}`;
+        document.getElementById('center-pin-overlay').classList.remove('hidden');
+        document.getElementById('center-pin-actions').classList.remove('hidden');
+        document.getElementById('top-search-bar').classList.add('hidden');
+      }
+    }
+
+    function confirmCenterPinPlacement() {
+      if (!draftPoint) return;
+      const c = map.getCenter();
+      finalizePoint(c.lat, c.lng, draftPoint);
+      cancelPinPlacement();
+    }
+
+    function cancelPinPlacement() {
+      isCenterPlacing = false;
+      draftPoint = null;
+      document.getElementById('center-pin-overlay').classList.add('hidden');
+      document.getElementById('center-pin-actions').classList.add('hidden');
+      if (!navInterval) document.getElementById('top-search-bar').classList.remove('hidden');
+    }
+
+    function finalizePoint(lat, lng, spec) {
+      const point = {
+        id: 'pt_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        lat,
+        lng,
+        type: spec.type,
+        value: spec.value || null,
+        icon: spec.icon,
+        tag: spec.tag,
+        label: spec.label
+      };
+      savedPoints.push(point);
+      persistPoints();
+      addMarkerForPoint(point, true);
+      renderSavedLists();
+      checkSavedConstraintsAgainstTruck();
+      showToast(`${spec.icon} ${spec.label} enregistré !`);
+    }
+
+    function addMarkerForPoint(point, openPopup = false) {
+      const pinClass = point.type === 'delivery'
+        ? 'waze-pin delivery-pin'
+        : (point.type === 'bridge' || point.type === 'tonnage' || point.type === 'works' ? 'waze-pin danger-pin' : 'waze-pin');
+
+      const html = `<div class="${pinClass}"><span>${point.icon}</span><span class="waze-pin-tag">${point.tag}</span></div>`;
+      const marker = L.marker([point.lat, point.lng], {
+        draggable: true,
+        zIndexOffset: point.type === 'delivery' ? 950 : 850,
+        icon: L.divIcon({ className: '', html, iconSize: [54, 48], iconAnchor: [27, 24] })
+      }).addTo(map);
+
+      const actionBtn = point.type === 'delivery'
+        ? `<button onclick="navigateToSavedPoint('${point.id}')" style="width:100%;background:#0284c7;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:11px;font-weight:800;cursor:pointer;margin-bottom:5px;">🧭 Y aller (Livraison)</button>`
+        : '';
+
+      marker.bindPopup(`
+        <div style="min-width:170px;font-family:-apple-system,sans-serif;">
+          <div style="font-weight:900;font-size:13px;color:#0f172a;margin-bottom:4px;">${point.label}</div>
+          <div style="font-size:10px;color:#64748b;margin-bottom:7px;">Glissez l'icône pour ajuster au mètre</div>
+          ${actionBtn}
+          <button onclick="deletePoint('${point.id}')" style="width:100%;background:#dc2626;color:#fff;border:none;border-radius:8px;padding:6px 10px;font-size:11px;font-weight:800;cursor:pointer;">🗑️ Supprimer</button>
+        </div>
+      `);
+
+      if (openPopup) marker.openPopup();
+
+      marker.on('dragend', function(ev) {
+        const pos = ev.target.getLatLng();
+        point.lat = pos.lat;
+        point.lng = pos.lng;
+        persistPoints();
+        renderSavedLists();
+        checkSavedConstraintsAgainstTruck();
+        showToast('Position mise à jour ✓');
+      });
+
+      markersById[point.id] = marker;
+    }
+
+    function restoreSavedPoints() {
+      savedPoints.forEach(pt => addMarkerForPoint(pt, false));
+    }
+
+    function persistPoints() {
+      localStorage.setItem('trucknav_points_v1', JSON.stringify(savedPoints));
+    }
+
+    function deletePoint(id) {
+      if (markersById[id]) {
+        map.removeLayer(markersById[id]);
+        delete markersById[id];
+      }
+      savedPoints = savedPoints.filter(p => p.id !== id);
+      persistPoints();
+      renderSavedLists();
+      checkSavedConstraintsAgainstTruck();
+      showToast('Point supprimé ✓');
+    }
+
+    function navigateToSavedPoint(id) {
+      const pt = savedPoints.find(p => p.id === id);
+      if (!pt) return;
+      switchTab('map');
+      map.closePopup();
+      searchRoute(null, [pt.lat, pt.lng], pt.label);
+    }
+
+    function focusSavedPoint(id) {
+      const pt = savedPoints.find(p => p.id === id);
+      if (!pt) return;
+      switchTab('map');
+      map.setView([pt.lat, pt.lng], 16);
+      if (markersById[id]) markersById[id].openPopup();
+    }
+
+    function renderSavedLists() {
+      const delivBox = document.getElementById('saved-deliveries-list');
+      const hazBox = document.getElementById('saved-hazards-list');
+
+      const deliveries = savedPoints.filter(p => p.type === 'delivery');
+      const hazards = savedPoints.filter(p => p.type !== 'delivery');
+
+      delivBox.innerHTML = deliveries.length ? deliveries.map(d => `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+          <button onclick="focusSavedPoint('${d.id}')" class="text-left flex-1 min-w-0">
+            <div class="text-sm font-black text-sky-400 truncate">📦 ${d.label}</div>
+            <div class="text-[11px] text-slate-400">${d.lat.toFixed(4)}, ${d.lng.toFixed(4)}</div>
+          </button>
+          <button onclick="navigateToSavedPoint('${d.id}')" class="bg-sky-500 text-white text-xs font-black px-3 py-2 rounded-xl shrink-0">Y aller</button>
+          <button onclick="deletePoint('${d.id}')" class="bg-slate-800 text-red-400 text-xs font-black px-2.5 py-2 rounded-xl shrink-0">✕</button>
+        </div>
+      `).join('') : '<div class="text-xs text-slate-500 bg-slate-900/60 p-3 rounded-xl">Aucun point de livraison. Appuyez sur « Ajouter » sur la carte.</div>';
+
+      hazBox.innerHTML = hazards.length ? hazards.map(h => `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+          <button onclick="focusSavedPoint('${h.id}')" class="text-left flex-1 min-w-0">
+            <div class="text-sm font-black text-white truncate">${h.icon} ${h.label}</div>
+            <div class="text-[11px] text-slate-400">${h.lat.toFixed(4)}, ${h.lng.toFixed(4)}</div>
+          </button>
+          <button onclick="deletePoint('${h.id}')" class="bg-slate-800 text-red-400 text-xs font-black px-3 py-2 rounded-xl shrink-0">Suppr.</button>
+        </div>
+      `).join('') : '<div class="text-xs text-slate-500 bg-slate-900/60 p-3 rounded-xl">Aucune contrainte enregistrée.</div>';
+    }
+
+    function checkSavedConstraintsAgainstTruck() {
+      const box = document.getElementById('route-alert-box');
+      const conflict = savedPoints.find(p =>
+        (p.type === 'bridge' && p.value && truck.height > p.value) ||
+        (p.type === 'tonnage' && p.value && truck.weight > p.value)
+      );
+
+      if (!conflict) {
+        activeHazard = null;
+        box.classList.add('hidden');
+        return;
+      }
+
+      activeHazard = conflict;
+      document.getElementById('route-alert-badge').innerHTML = `<span>${conflict.tag}</span>`;
+      document.getElementById('route-alert-title').textContent = conflict.type === 'bridge' ? 'Pont trop bas enregistré !' : 'Tonnage dépassé !';
+      document.getElementById('route-alert-text').textContent = conflict.type === 'bridge'
+        ? `${conflict.label} (Votre PL : ${truck.height.toFixed(2)}m)`
+        : `${conflict.label} (Votre PL : ${truck.weight.toFixed(1)}T)`;
+      box.classList.remove('hidden');
+    }
+
+    function recalculateDetour() {
+      if (!activeHazard || !lastDestCoords) {
+        document.getElementById('route-alert-box').classList.add('hidden');
+        return;
+      }
+      const detourLat = activeHazard.lat + 0.025;
+      const detourLng = activeHazard.lng - 0.025;
+      document.getElementById('route-alert-box').classList.add('hidden');
+      showToast('Recalcul avec contournement...');
+      searchRoute([detourLat, detourLng]);
+    }
+
+    function startNavigation() {
+      if (!routePoints.length) return;
+      document.getElementById('top-search-bar').classList.add('hidden');
+      document.getElementById('top-nav-banner').classList.remove('hidden');
+      document.getElementById('btn-start-nav').textContent = 'En cours...';
+      simIndex = 0;
+
+      if (navInterval) clearInterval(navInterval);
+      navInterval = setInterval(() => {
+        if (simIndex < routePoints.length) {
+          const pt = routePoints[simIndex];
+          truckMarker.setLatLng(pt);
+          map.panTo(pt);
+          updateSpeedDisplay(Math.min(currentSpeedLimit, 78));
+          document.getElementById('nav-dist-next').textContent = `${Math.max(100, (routePoints.length - simIndex) * 40)} m`;
+          if (simIndex % 6 === 0) fetchRealSpeedLimit(pt[0], pt[1]);
+          simIndex += 2;
+        } else stopNavigation();
+      }, 900);
+    }
+
+    function stopNavigation() {
+      if (navInterval) clearInterval(navInterval);
+      navInterval = null;
+      document.getElementById('top-nav-banner').classList.add('hidden');
+      document.getElementById('top-search-bar').classList.remove('hidden');
+      document.getElementById('btn-start-nav').textContent = 'Démarrer';
+      updateSpeedDisplay(0);
+    }
+
+    window.addEventListener('DOMContentLoaded', initMap);
+  </script>
+</body>
+</html>
